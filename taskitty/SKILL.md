@@ -26,8 +26,9 @@ Never write secrets into these files.
 
 In any project with a `taskitty.json`, every request that changes files gets a task, in real time:
 
-1. **Before the first edit:** `taskitty_start_work`.
-2. **A new request arrives mid-task:** `taskitty_capture`, straight away.
+0. **Before creating any task, look for it first.** Call `taskitty_find_tasks` with a few keywords of the request. It searches every list of the board (Doing, the priority lists, Under Review, Ideas, On Hold, Done, Cancelled). If a match is the same work, use that task: `taskitty_start_work` with its `taskId`, or a comment on it; if it's done but came back, reopen it or link the new task to it (`follow_up`). Create a new task only when nothing on the board covers it. This goes for `taskitty_start_work` with a title, `taskitty_capture` and `taskitty_create_task` alike, so the board never holds the same work twice.
+1. **Before the first edit:** `taskitty_start_work` (the task found in step 0, or a new one).
+2. **A new request arrives mid-task:** `taskitty_capture`, straight away (after the same quick look).
 3. **When it's verified:** `taskitty_finish_work`, saying what was tested and what wasn't. Never log work in a batch afterwards. A real human decision goes to **Under Review** instead.
 4. **At the end of the session:** only tasks someone is really working on stay in **Doing**. Every task you leave there that you can't finish and that needs no human decision goes back to the backlog: its priority list (High/Normal/Low Priority) or the board's Backlog list (`taskitty_move_task`, then `taskitty_set_task_state` `not_doing`), with a comment saying where it stands. That way nothing gets forgotten in Doing.
 
