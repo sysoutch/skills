@@ -144,7 +144,7 @@ when you need to plan across many tasks. CLI: `task <id>` (shows links), `links 
 
 ## Releases and versions
 
-Each workspace keeps a release version (MAJOR.MINOR.PATCH, default 0.1.0). Keep it equal to the project's own version: read it with `taskitty_version` and set it with `taskitty_version` + `version` whenever the project's version changes (CLI: `version [X.Y.Z]`).
+Each workspace keeps a release version (MAJOR.MINOR.PATCH, default 0.1.0). Keep it equal to the project's own version: read it with `taskitty_version` and set it with `taskitty_version` + `version` whenever the project's version changes (CLI: `version [X.Y.Z]`). A project that stamps each build with its date and time names releases MAJOR.MINOR.PATCH.yyyymmddHHMMss (0.11.0.20261208013000): set the workspace version to that full stamped version of the build that ships, so released tasks carry exactly the version players see.
 
 When work ships (a deploy, a store release, a tagged build), release it with `taskitty_release`: every done task that isn't released yet gets released, a released date (default now) and the version it shipped in (default the workspace version). Narrow it with `boardId` or `taskIds`, and run it with `dry_run: true` first to see what it would release. Already released tasks are never touched again, so releasing after every deploy is safe. Only release work that actually went out; a done task that's still waiting for a deploy stays unreleased until then. CLI: `release [--version X.Y.Z] [--board id] [--tasks id,id] [--date ISO] [--dry-run]`.
 

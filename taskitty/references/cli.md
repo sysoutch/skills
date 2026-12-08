@@ -286,6 +286,7 @@ After `done`, `doing`, or `on_hold`, refetch the board when placement matters.
 ```sh
 taskitty version                      # the workspace's release version
 taskitty version 0.9.0                # set it (MAJOR.MINOR.PATCH), e.g. to match the project's version
+taskitty version 0.11.0.20261208013000  # or with the build's stamp (yyyymmddHHMMss), for a project that stamps builds
 taskitty release --dry-run            # which done, unreleased tasks would be released
 taskitty release                      # release them all: released date = now, version = workspace version
 taskitty release --version 0.9.1 --board 1 --date 2026-11-07T12:00:00Z

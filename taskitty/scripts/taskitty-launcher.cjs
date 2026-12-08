@@ -927,10 +927,14 @@ async function cmdReportText(args) {
   process.stdout.write(response.text.endsWith('\n') ? response.text : `${response.text}\n`);
 }
 
+// A release version: MAJOR.MINOR.PATCH, optionally with the build's date and time as a fourth part (yyyymmddHHMMss),
+// as a project that stamps its builds names them: 0.9.0, 0.11.0.20261208013000.
+const RELEASE_VERSION = /^\d+\.\d+\.\d+(\.\d{14})?$/;
+
 // Releases done tasks that aren't released yet: each gets a release date and the version it shipped in.
 async function cmdRelease(args) {
   const usage = [
-    'Usage: taskitty release [--version X.Y.Z] [--board <board_id>] [--tasks id,id] [--date <ISO datetime>] [--dry-run]',
+    'Usage: taskitty release [--version X.Y.Z[.yyyymmddHHMMss]] [--board <board_id>] [--tasks id,id] [--date <ISO datetime>] [--dry-run]',
     '            Every done, unreleased task (of the workspace, the board, or the given ids) gets released, a',
     '            released date (default now) and releasedInVersion (default the workspace version, see `version`).',
   ].join('\n');
@@ -955,8 +959,8 @@ Missing value after ${flag}`);
     else fail(`${usage}
 Unknown argument: ${flag}`);
   }
-  if (body.version !== undefined && !/^\d+\.\d+\.\d+$/.test(body.version)) fail(`${usage}
---version must be MAJOR.MINOR.PATCH, e.g. 0.9.0`);
+  if (body.version !== undefined && !RELEASE_VERSION.test(body.version)) fail(`${usage}
+--version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH.yyyymmddHHMMss, e.g. 0.9.0 or 0.11.0.20261208013000`);
   const r = await api('POST', '/v1/release', body);
   console.log(`${r.dry_run ? 'Would release' : 'Released'} ${r.count} task(s) as version ${r.version} at ${r.released_datetime}`);
   (r.tasks || []).forEach((t) => console.log(`  id=${t.id} board=${t.board_id} ${t.name}`));
@@ -965,7 +969,7 @@ Unknown argument: ${flag}`);
 // Shows the workspace's release version, or sets it.
 async function cmdVersion(args) {
   const version = args[0] === undefined ? undefined : String(args[0]).trim();
-  if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) fail('Usage: taskitty version [X.Y.Z]  (shows the workspace version, or sets it)');
+  if (version !== undefined && !RELEASE_VERSION.test(version)) fail('Usage: taskitty version [X.Y.Z[.yyyymmddHHMMss]]  (shows the workspace version, or sets it; e.g. 0.9.0 or 0.11.0.20261208013000)');
   const r = await api('POST', '/v1/workspace/version', version === undefined ? {} : { version });
   console.log(`${version === undefined ? 'Workspace version' : 'Workspace version set to'} ${r.version}`);
 }
@@ -1438,7 +1442,7 @@ switch (action) {
     console.log('            calendar view by local day: done, worked on, added, starts/due, then upcoming and overdue');
     console.log('Context   : agent-context prints SOUL.md, USER.md and the workspace project prompt (read it first)');
     console.log('            agent-context-update <user|soul|project> (--file <path> | --text <text>) [--append] rewrites one, or adds a note');
-    console.log('Releases  : version [X.Y.Z] shows or sets the workspace version | release [--version X.Y.Z] [--board id] [--tasks id,id] [--date ISO] [--dry-run]');
+    console.log('Releases  : version [X.Y.Z[.yyyymmddHHMMss]] shows or sets the workspace version | release [--version X.Y.Z[.stamp]] [--board id] [--tasks id,id] [--date ISO] [--dry-run]');
     console.log('            release stamps every done, unreleased task with a released date and the version it shipped in');
     console.log('Workspaces: workspace-groups | create-workspace "name" [--group-id N | --group-alias X]');
     console.log('            create-group "name" [--parent-id N | --parent-alias X]  (registry-level; no --workspace)');
