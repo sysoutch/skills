@@ -47,6 +47,11 @@ An explicit workspace override must not inherit the author default from another 
 
 ## Creating taskitty.json
 
+For a brand-new project, the MCP `taskitty_create_workspace` with `projectDirectory` does it all in one call: new
+workspace database, its "General" board with the default lists and tags, and `taskitty.json` (see SKILL.md
+"Starting a new project"). To link an existing registered workspace, use the MCP `taskitty_project_config`
+(`directory`, `workspace`, optional `replace`).
+
 CLI:
 
 project-config [directory] [--replace]
@@ -97,7 +102,7 @@ assign-group <path-or-alias> [--group-id N | --group-alias X] | --ungroup
 
 `assign-group` moves an already-registered workspace into a named group, or out of one with `--ungroup` — the API equivalent of dragging a workspace onto (or off) a folder in the desktop Workspaces view. The workspace is its registered path or stable alias; the target group by id or stable alias. Exactly one of `--group-id`, `--group-alias` or `--ungroup` must be given.
 
-The MCP server exposes the same operations as `taskitty_list_workspace_groups`, `taskitty_create_workspace` and `taskitty_create_workspace_group`.
+The MCP server exposes the same operations as `taskitty_list_workspace_groups`, `taskitty_create_workspace` and `taskitty_create_workspace_group`. Its `taskitty_create_workspace` also creates the "General" board from the default template (`generalBoard: false` skips it) and, with `projectDirectory`, writes the project's `taskitty.json`; `taskitty_create_board` adds a board (default template) to an existing workspace. CLI: `create-board "General" --template default --workspace <path>`.
 
 ## API URL
 

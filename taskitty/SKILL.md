@@ -5,6 +5,32 @@ description: Use the Taskitty MCP server to inspect and update local Taskitty bo
 
 # Taskitty
 
+## Starting a new project (no `taskitty.json` yet)
+
+Every project gets its **own** Taskitty workspace. When you start a new project (a new repository or app folder)
+and its root has no `taskitty.json`, set it up **before anything else**, so the session's work is tracked there and
+never in another project's workspace:
+
+1. **One call:** `taskitty_create_workspace` with `name` (the project's name) and `projectDirectory` (the project's
+   absolute root folder). It
+   - creates and registers the project's workspace database (`%APPDATA%\taskitty\<Name>.sqlite`),
+   - creates the **"General"** board with the app's default lists (Done, Under Review, Doing, High/Normal/Low
+     Priority, Ideas + Nice to have, On Hold, Cancelled) with Done/Doing/On Hold workflow routing, and the
+     default tags (types such as Feature/Bug, areas such as UI/Networking, size tags with duration bands),
+     exactly like the desktop's "Import default lists" + "Import default tags",
+   - writes the project's `taskitty.json` linking to the new database.
+
+   It returns the `databasePath` and every new board, list and tag id; use those, never guess one. It refuses up
+   front if the folder already has a `taskitty.json` (then use that one instead).
+2. Then the usual start: `taskitty_agent_context` and `taskitty_start_work` with that `databasePath`.
+
+Partly set up already? A registered workspace without a board gets its "General" board with
+`taskitty_create_board` (`template` default). A workspace that isn't linked to its project folder yet gets its
+`taskitty.json` with `taskitty_project_config` (`directory` + `workspace`; an existing file is only replaced with
+`replace: true`). An umbrella folder whose sub-projects each have a `taskitty.json` is not a new project (see
+Workspace selection). CLI fallback: `create-workspace "Name"`, `create-board "General" --template default
+--workspace <path>`, `project-config <folder> --workspace <path>`.
+
 ## Read first: agent context (SOUL, USER, project)
 
 At the start of every session in a project with a `taskitty.json`, before anything else, call
@@ -81,7 +107,8 @@ workspace. Only registry-level workspace/group operations and `taskitty_health`
 have no workspace.
 
 If the current checkout has no `taskitty.json`, it is an umbrella or unrelated
-directory, not an implicit target. Find the intended child/project config or
+directory, or a new project, not an implicit target. Find the intended
+child/project config, set a new project up (see "Starting a new project"), or
 ask which registered project should be targeted before any workspace-scoped
 MCP call. A CLI fallback may auto-select a config from its current directory,
 but still pass `--workspace` explicitly whenever practical.
@@ -156,7 +183,7 @@ Before working on Taskitty-tracked projects, read this project's exports under `
 
 Boards created from Taskitty's default list template include an **Under Review** list — the parking lane for work that needs a human decision. When you reach such a point, do not block waiting for instructions:
 
-1. Move the task to the board's `Under Review` list (`taskitty_move_task`; look up the list id by name with `get_board`). If the board has no such list yet, create it first (CLI fallback: `taskitty create-list <board_id> "Under Review"`).
+1. Move the task to the board's `Under Review` list (`taskitty_move_task`; look up the list id by name with `get_board`). If the board has no such list yet, create it first (CLI fallback: `taskitty create-list <board_id> "Under Review"`). New boards from `taskitty_create_board` with the default template already have it.
 2. Add a comment stating exactly which decision is needed and what you tried or considered.
 3. Apply an appropriate tag (create one if the board lacks a fitting one) so the task stays findable.
 

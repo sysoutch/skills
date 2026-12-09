@@ -114,7 +114,7 @@ unassign-board-member <board_id> <member_id>
 
 ## Boards and lists
 
-create-board "Project board" "Optional description"
+create-board "Project board" "Optional description" [--template default]
 delete-board <board_id>
 move-board <board_id> --target-workspace <path>
 
@@ -123,6 +123,8 @@ delete-list <list_id>
 move-list <list_id> <board_id> [--target-workspace <path>]
 
 Deleting a list also deletes its tasks through the database foreign-key cascade.
+
+`create-board ... --template default` also creates the default lists (Done, Under Review, Doing, High/Normal/Low Priority, Ideas + Nice to have, On Hold, Cancelled) with Done/Doing/On Hold workflow routing and the default tags (with duration bands on the size tags), in one transaction, and prints every new id (`List: <id>  <name>`, `Tag: <id>  <name>`). It is the desktop's "Import default lists" + "Import default tags" done by the API; the template lives in the app (`frontend/res/templates/lists.json` and `tags.json`). PowerShell: `-Template default`. A new project's first board is "General" (see SKILL.md "Starting a new project").
 
 ## Workspaces and groups
 
@@ -135,7 +137,7 @@ assign-group <path-or-alias> [--group-id N | --group-alias X] | --ungroup
 
 `workspace-groups` lists every named group with its id, stable alias and parent folder.
 
-`create-workspace` creates a new empty workflow database in Taskitty's data directory and registers it (the desktop "New workspace" action). A pre-existing file with the same name is only adopted when it passes validation as a Taskitty database. The optional assignment takes an existing group by id or stable alias (`#tk:workspacegroup:<alias>` accepted); pass exactly one of the two flags.
+`create-workspace` creates a new empty workflow database (the MCP `taskitty_create_workspace` additionally creates the "General" board and, with `projectDirectory`, writes `taskitty.json`; from the CLI run `create-board "General" --template default --workspace <path>` and `project-config <folder> --workspace <path>` after it) in Taskitty's data directory and registers it (the desktop "New workspace" action). A pre-existing file with the same name is only adopted when it passes validation as a Taskitty database. The optional assignment takes an existing group by id or stable alias (`#tk:workspacegroup:<alias>` accepted); pass exactly one of the two flags.
 
 `create-group` creates a named folder (the desktop "New folder" action). Sibling names are unique per parent (case-insensitive), and the stable alias is derived from the name at creation only — renaming never changes it. The optional parent takes an existing group by id or stable alias; omit both for a top-level folder.
 

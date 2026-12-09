@@ -476,12 +476,35 @@ async function cmdBoards() {
 }
 
 async function cmdCreateBoard(args) {
-  if (!args[0]) fail('Usage: taskitty create-board "Board name" [description]');
-  const r = await api('POST', '/v1/boards/create', {
-    name: payloadArg(args[0]),
-    description: args[1] ? payloadArg(args[1]) : undefined,
-  });
+  // --template default also creates the app's default lists (Done, Under Review, Doing, priority
+  // lists, Ideas, On Hold, Cancelled) with Done/Doing/On Hold workflow routing and the default tags,
+  // the same as the desktop's "Import default lists" + "Import default tags" presets. Every new id is
+  // printed so callers never guess one.
+  const usage = 'Usage: taskitty create-board "Board name" [description] [--template default]';
+  const positional = []; let template;
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    if (a === '--template') {
+      if (args[++i] === undefined) fail(`${usage}
+Missing name after --template`);
+      template = String(args[i]).trim();
+    } else if (a.startsWith('--')) fail(`${usage}
+Unknown flag: ${a}`);
+    else positional.push(a);
+  }
+  if (!positional[0] || positional.length > 2) fail(usage);
+  const body = { name: payloadArg(positional[0]), description: positional[1] ? payloadArg(positional[1]) : undefined };
+  if (template !== undefined) body.template = template;
+  const r = await api('POST', '/v1/boards/create', body);
   console.log(`Created board id=${r.id}`);
+  if (template === undefined || template === 'empty') return;
+  // An older Taskitty API ignores the template field and makes an empty board: say so instead of
+  // pretending the lists and tags exist.
+  if (!Array.isArray(r.lists)) fail(`Board id=${r.id} was created EMPTY: the running Taskitty API does not support board templates yet. Update and restart Taskitty (desktop app or taskitty-api), then delete board ${r.id} and run this again.`);
+  for (const l of r.lists) console.log(`  List: ${l.id}  ${l.name}`);
+  for (const t of r.tags || []) console.log(`  Tag: ${t.id}  ${t.name}`);
+  const w = r.workflow || {};
+  console.log(`  Workflow routing: done -> list ${w.done_list_id}, doing -> list ${w.doing_list_id}, on hold -> list ${w.on_hold_list_id}`);
 }
 
 async function cmdCreateList(args) {
@@ -1416,7 +1439,7 @@ switch (action) {
   default:
     console.log(`Taskitty API CLI - endpoint ${API_URL} (override with TASKITTY_API_URL)`);
     console.log('Lifecycle : configure <taskitty-api path> | configure-url <http://host:port> | which | start | stop | status | health | token');
-    console.log('Tasks     : boards | create-board "name" [description] | create-list <board_id> "name" | delete-list <list_id> | delete-board <board_id>');
+    console.log('Tasks     : boards | create-board "name" [description] [--template default] | create-list <board_id> "name" | delete-list <list_id> | delete-board <board_id>');
     console.log('Project   : project-config [directory] [--replace] [--author-id N --author-name "name"] writes taskitty.json via the API');
     console.log('            board <board_id> | tags <board_id> | create-tag "<board_id>" "name" [color]');
     console.log('            tag-task <task_id> <tag_id> | untag-task <task_id> <tag_id>');

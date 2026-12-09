@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import readline from "node:readline";
@@ -28,6 +28,8 @@ const localDate = { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" };
 const requiredWorkspace = { type: "string", minLength: 1, description: "Required registered Taskitty database path from the target project's taskitty.json. Never rely on the MCP host's active workspace." };
 const optionalTargetWorkspace = { type: "string", minLength: 1, description: "Optional registered Taskitty database path to move into (cross-workspace). The item is copied there and removed from the source; ids in this parameter's context refer to the destination workspace. Omit for same-workspace moves." };
 const instructions = "FIRST, before any other work in a session, call taskitty_agent_context with the project's workspace and follow it: it returns the user's SOUL.md (how you behave), USER.md (who the user is and how they work) and the project-specific system prompt; the project prompt wins on conflicts, then USER.md, then SOUL.md. When the user asks to change or remember something in them, use taskitty_update_agent_context. Use these MCP tools with the Taskitty skill: the skill selects the project, reads its memory-bank context, and governs lifecycle; this MCP performs every Taskitty read/write. When you edit in another project directory, read every taskitty.json there (one or several) and track that work in those workspaces too. Every new task is tagged: pass at least two tagIds (a type and an area; taskitty_list_tags lists them) to taskitty_start_work, taskitty_capture and taskitty_create_task. Every workspace-scoped tool requires the registered databasePath from that project's taskitty.json, so it cannot silently use the host or active workspace. To answer what the user worked on (yesterday, this week, a given day) or what's due, call taskitty_activity for each project's workspace. Before you create any task (taskitty_start_work with a title, taskitty_capture, taskitty_create_task), look for it first: call taskitty_find_tasks with a few keywords of the request. It searches every list of the board (Doing, priority lists, Under Review, Ideas, On Hold, Done...). If a match is the same work, use it: taskitty_start_work with its taskId, or a comment on it; if it is done but came back, reopen it or link the new task to it (follow_up). Only create a new task when nothing on the board covers it. For everyday work use taskitty_start_work before the first edit, taskitty_finish_work when verified, and taskitty_capture for anything that comes up mid-task. Inspect the board and affected task before changing it. Keep title, description, tags, members, start and due dates current. Use add_reflection before marking completed work done. Never guess or assume the id of a newly created board, list, task, tag, member, or comment — other items may have been added in the meantime; use only the id returned by the creation response, or discover it with a list/get call. Do not use raw HTTP, browser automation, Playwright, arbitrary commands, destructive CLI actions, or unregistered workspaces. Boards from the default list template include an \"Under Review\" list — park tasks that need a human decision there (move + explanatory comment + tag) instead of blocking or marking them done. At the end of a session, only tasks someone is really working on stay in Doing: move every task you leave there that you can't finish and that needs no human decision back to its priority list (or Backlog) with a comment saying where it stands, so nothing gets forgotten. Blog tools (blog_health, blog_status, blog_posts, blog_endpoint, blog_publish, blog_post_get, blog_update, blog_trash, blog_restore, blog_upload_image) delegate to the urage-blog launcher and use only the credentials Taskitty already saved in its vault — never pass a password; prefer dry_run before publishing or updating. Edit an existing post with blog_update (by slug) instead of publishing a second copy. Tasks are connected (the desktop Connections view draws it): taskitty_get_task lists a task's links and #tk:task mentions, and taskitty_start_work warns when unfinished tasks still block it. Record connections as you learn them: split work into subtasks with parentTaskId (taskitty_capture / taskitty_create_task) or taskitty_link_tasks kind parent, record dependencies with blockedByTaskIds or kind blocks, and mention related tasks as #tk:task:<id> in descriptions and comments. taskitty_export_graph writes the workspace graph as a Graphify graph.json for planning across many tasks.";
+// What every agent reads first: a new project gets its own workspace, taskitty.json and "General" board.
+const newProjectInstructions = "NEW PROJECT: when the project you work in has no taskitty.json (and is not an umbrella folder whose sub-projects have their own), set it up before anything else, even before taskitty_agent_context: taskitty_create_workspace with name (the project's name) and projectDirectory (the project's absolute folder) creates and registers its own workspace database, writes taskitty.json there linking to it, and creates the \"General\" board with the app's default lists (Done, Under Review, Doing, High/Normal/Low Priority, Ideas + Nice to have, On Hold, Cancelled, with Done/Doing/On Hold routing) and default tags, all in one call that returns every new id. Never track a new project in another project's workspace. A workspace that has no board yet gets one with taskitty_create_board (template default); a registered workspace that is not linked to its project folder gets its taskitty.json with taskitty_project_config. Then call taskitty_agent_context and taskitty_start_work in the new workspace.";
 const tools = [
   { name: "taskitty_agent_context", description: "Call this FIRST in every session, before reading the board or editing anything. Returns the agent context to follow for the whole session: SOUL.md (agent personality and working principles, all projects), USER.md (who the user is, preferences, how to answer, all projects) and the workspace's project system prompt. The project prompt wins on conflicts, then USER.md, then SOUL.md. To change one, use taskitty_update_agent_context.", inputSchema: object({ workspace: requiredWorkspace }, ["workspace"]) },
   { name: "taskitty_update_agent_context", description: "Change the agent context the user and every agent share: target user (USER.md: who the user is, preferences, how to answer; all projects), soul (SOUL.md: how agents behave and sound; all projects) or project (this workspace's system prompt). mode replace (default) makes content the whole document: read it first with taskitty_agent_context and send the full rewritten text (rewrite, extend, regroup). mode append adds content as one bullet under ## Notes, for a single thing to remember. Only change these when the user asks or clearly wants something remembered for every session; keep secrets and credentials out. Returns the saved size.", inputSchema: object({ workspace: requiredWorkspace, target: { type: "string", enum: ["user", "soul", "project"] }, content: { type: "string", minLength: 1, maxLength: 65536 }, mode: { type: "string", enum: ["replace", "append"] } }, ["workspace", "target", "content"]) },
@@ -62,7 +64,9 @@ const tools = [
   { name: "taskitty_version", description: "Show the workspace's release version, or set it to match the project's own version before releasing tasks: MAJOR.MINOR.PATCH, or with the build's date and time as a 4th part (MAJOR.MINOR.PATCH.yyyymmddHHMMss) when the project stamps its builds.", inputSchema: object({ version: { type: "string", description: "Optional new version, e.g. 0.9.0 or 0.11.0.20261208013000. Omit to just read it." }, workspace: requiredWorkspace }, ["workspace"]) },
   { name: "taskitty_generate_report", description: "Generate Progress, Changelog, or Roadmap Markdown from the explicit registered workspace.", inputSchema: object({ kind: { type: "string", enum: ["progress", "changelog", "roadmap"] }, boards: { type: "array", items: positiveInteger }, tags: { type: "array", items: { type: "string" } }, milestones: { type: "array", items: positiveInteger }, versions: { type: "array", items: { type: "string" } }, from_date: { type: "string", description: "Optional inclusive ISO date or timestamp." }, to_date: { type: "string", description: "Optional exclusive ISO date or timestamp." }, includeUpcoming: { type: "boolean" }, includeHiddenCards: { type: "boolean" }, includeHiddenLists: { type: "boolean" }, preferDoneMessage: { type: "boolean" }, workspace: requiredWorkspace }, ["kind", "workspace"]) },
   { name: "taskitty_list_workspace_groups", description: "List named workspace groups (folders) with id, stable alias and parent. Registry-level operation; no workspace argument applies.", inputSchema: object({}) },
-  { name: "taskitty_create_workspace", description: "Create a new empty workflow database in Taskitty's data directory and register it (the desktop \"New workspace\" action). Optionally assign it to an existing group by groupId or groupAlias. Registry-level operation; no workspace argument applies.", inputSchema: object({ name: { type: "string", minLength: 1, maxLength: 500 }, groupId: positiveInteger, groupAlias: { type: "string", minLength: 1 } }, ["name"]) },
+  { name: "taskitty_create_workspace", description: "Set up a NEW project's Taskitty workspace in one call: creates a new workflow database in Taskitty's data directory and registers it (the desktop \"New workspace\" action), creates its \"General\" board from the default template (the app's default lists with Done/Doing/On Hold workflow routing, plus the default tags; generalBoard: false skips it), and, with projectDirectory, writes that folder's taskitty.json linking to the new database (refused before anything is created if the folder already has a taskitty.json). Returns the database path and every new board, list and tag id; use those, never guess. Optionally assign it to an existing group by groupId or groupAlias. Registry-level operation; no workspace argument applies.", inputSchema: object({ name: { type: "string", minLength: 1, maxLength: 500, description: "The project's name; also the database file name." }, projectDirectory: { type: "string", minLength: 1, description: "Optional absolute path of the project folder (repository root) to write taskitty.json into." }, generalBoard: { type: "boolean", description: "Create the \"General\" board with the default lists and tags (default true)." }, groupId: positiveInteger, groupAlias: { type: "string", minLength: 1 } }, ["name"]) },
+  { name: "taskitty_create_board", description: "Create a board in the explicit registered workspace. template default (the default) gives it the app's default lists (Done, Under Review, Doing, High/Normal/Low Priority, Ideas + Nice to have, On Hold, Cancelled) with Done/Doing/On Hold workflow routing and the default tags (types, areas and size tags with duration bands), the same as the desktop's \"Import default lists\" and \"Import default tags\"; template empty makes a board without lists. A new project's first board is called \"General\". Returns the board id and every list and tag id.", inputSchema: object({ name: { type: "string", minLength: 1, maxLength: 500 }, description: { type: "string", maxLength: 50000 }, template: { type: "string", enum: ["default", "empty"], description: "Default: default." }, workspace: requiredWorkspace }, ["name", "workspace"]) },
+  { name: "taskitty_project_config", description: "Link a project folder to a registered workspace: writes taskitty.json (databasePath, apiBaseUrl, tokenFile, workspaceRegistry) into directory and remembers the folder for that workspace. An existing taskitty.json is only replaced with replace: true. For a brand-new project use taskitty_create_workspace with projectDirectory instead, which does this too.", inputSchema: object({ directory: { type: "string", minLength: 1, description: "Absolute path of the project folder (repository root)." }, replace: { type: "boolean" }, workspace: requiredWorkspace }, ["directory", "workspace"]) },
   { name: "taskitty_create_workspace_group", description: "Create a named workspace group (folder) in the registry (the desktop \"New folder\" action). Optionally nest it under an existing parent by parentId or parentAlias. Registry-level operation; no workspace argument applies.", inputSchema: object({ name: { type: "string", minLength: 1, maxLength: 500 }, parentId: positiveInteger, parentAlias: { type: "string", minLength: 1 } }, ["name"]) },
   { name: "blog_health", description: "Check that the Taskitty desktop automation API the urage-blog launcher talks to is reachable. Delegates to the urage-blog launcher; no workspace argument applies.", inputSchema: object({}) },
   { name: "blog_status", description: "Show the saved Blog Posts endpoint and whether Taskitty's vault holds the application password. No secret is ever returned.", inputSchema: object({}) },
@@ -262,6 +266,37 @@ async function findTasks(args) {
   return [`${best.length} task(s) already on the board match "${args.query}" (best first). Open the likely ones with taskitty_get_task; if one is the same work, use it instead of creating a new task.`,
     ...best.map((h) => `  Task ${h.id} [board ${h.board} / ${h.list}] ${h.line}  (${h.score}/${words.length} words)`)].join("\n");
 }
+// An existing absolute project folder (repository root) for taskitty.json.
+function projectFolder(value, label) {
+  const folder = requireText(value, label);
+  if (!path.isAbsolute(folder)) throw new Error(`${label} must be an absolute path to the project folder.`);
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`${label} is not an existing folder: ${folder}`);
+  return path.resolve(folder);
+}
+// A new project's setup in one call: its own workspace database, the "General" board from the default
+// template, and the project's taskitty.json. Everything that could refuse the request is checked before
+// the database is created, and each later step reports its own result.
+async function createWorkspace(args) {
+  const folder = args.projectDirectory === undefined ? undefined : projectFolder(args.projectDirectory, "projectDirectory");
+  if (folder && existsSync(path.join(folder, "taskitty.json"))) throw new Error(`${path.join(folder, "taskitty.json")} already exists: this project is already linked to a workspace. Read it and use its databasePath instead of creating a new workspace.`);
+  const cliArgs = [requireText(args.name, "name")];
+  if (args.groupId !== undefined) cliArgs.push("--group-id", positive(args.groupId, "groupId"));
+  if (args.groupAlias !== undefined) cliArgs.push("--group-alias", requireText(args.groupAlias, "groupAlias"));
+  const created = await runCli("create-workspace", cliArgs, NO_WORKSPACE);
+  const databasePath = created.match(/^Created workspace .* at (.+) \(alias=[^)]*\)/m)?.[1]?.trim();
+  if (!databasePath) return `${created}\nCould not read the new database path; list it with taskitty_list_workspace_groups / the desktop Workspaces view before going on.`;
+  const lines = [created, `databasePath: ${databasePath}`];
+  if (args.generalBoard !== false) {
+    try { lines.push(await runCli("create-board", ["General", "--template", "default"], databasePath)); }
+    catch (error) { lines.push(`The "General" board was not set up: ${error.message}`); }
+  }
+  if (folder) {
+    try { lines.push(await runCli("project-config", [folder], databasePath)); }
+    catch (error) { lines.push(`taskitty.json was not written: ${error.message} Retry with taskitty_project_config.`); }
+  }
+  lines.push(`Next: pass ${databasePath} as workspace to taskitty_agent_context, then taskitty_start_work.`);
+  return lines.join("\n");
+}
 async function call(name, args = {}) {
   switch (name) {
     case "taskitty_start_work": return startWork(args);
@@ -397,12 +432,15 @@ async function call(name, args = {}) {
     }
 
     case "taskitty_list_workspace_groups": return runCli("workspace-groups", [], NO_WORKSPACE);
-    case "taskitty_create_workspace": {
+    case "taskitty_create_workspace": return createWorkspace(args);
+    case "taskitty_create_board": {
+      const template = args.template === undefined ? "default" : requireText(args.template, "template");
+      if (!["default", "empty"].includes(template)) throw new Error("template must be default or empty.");
       const cliArgs = [requireText(args.name, "name")];
-      if (args.groupId !== undefined) cliArgs.push("--group-id", positive(args.groupId, "groupId"));
-      if (args.groupAlias !== undefined) cliArgs.push("--group-alias", requireText(args.groupAlias, "groupAlias"));
-      return runCli("create-workspace", cliArgs, NO_WORKSPACE);
+      if (args.description !== undefined) cliArgs.push(requireText(args.description, "description"));
+      return runCli("create-board", [...cliArgs, "--template", template], args.workspace);
     }
+    case "taskitty_project_config": return runCli("project-config", [projectFolder(args.directory, "directory"), ...(args.replace === true ? ["--replace"] : [])], args.workspace);
     case "taskitty_create_workspace_group": {
       const cliArgs = [requireText(args.name, "name")];
       if (args.parentId !== undefined) cliArgs.push("--parent-id", positive(args.parentId, "parentId"));
@@ -447,7 +485,7 @@ function fail(id, code, message) { send({ jsonrpc: "2.0", id, error: { code, mes
 async function handle(message) {
   if (!message || message.jsonrpc !== "2.0" || typeof message.method !== "string") throw new Error("Expected a JSON-RPC 2.0 request.");
   if (message.method === "notifications/initialized") return;
-  if (message.method === "initialize") return respond(message.id, { protocolVersion: message.params?.protocolVersion || "2024-11-05", capabilities: { tools: {} }, instructions, serverInfo: { name: "taskitty", version: "1.0.0" } });
+  if (message.method === "initialize") return respond(message.id, { protocolVersion: message.params?.protocolVersion || "2024-11-05", capabilities: { tools: {} }, instructions: `${newProjectInstructions} ${instructions}`, serverInfo: { name: "taskitty", version: "1.0.0" } });
   if (message.method === "ping") return respond(message.id, {});
   if (message.method === "tools/list") return respond(message.id, { tools });
   if (message.method === "tools/call") return respond(message.id, { content: [{ type: "text", text: String(await call(requireText(message.params?.name, "Tool name"), message.params?.arguments ?? {})) }] });

@@ -8,6 +8,7 @@
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 move-board <board_id> -TargetWorkspace <path>
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 board <board_id>
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 boards
+#   .\.agents\skills\taskitty\scripts\taskitty.ps1 create-board "General" [description] [-Template default]   (default lists + routing + default tags)
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 token
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 start-api     (alias: start)
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 stop-api      (alias: stop)
@@ -55,6 +56,8 @@ param(
     [string]$Arg3,
     # Named-only: targets a specific registered workspace database for task actions.
     [string]$Workspace = "",
+    # Named-only (create-board): "default" also creates the default lists (with Done/Doing/On Hold routing) and default tags.
+    [string]$Template = "",
     # Named-only (move/move-list/move-board): destination workspace for cross-workspace moves; the source is -Workspace or the project config.
     [string]$TargetWorkspace = "",
     # Named-only (project-config): opt into replacing an existing taskitty.json in the target folder.
@@ -516,13 +519,25 @@ switch ($Action) {
 
     "create-board" {
         if (-not $Arg1) {
-            Write-Error 'Usage: taskitty create-board "Board name" [description]'
+            Write-Error 'Usage: taskitty create-board "Board name" [description] [-Template default]'
             exit 1
         }
         $body = @{ name = Resolve-Payload $Arg1 }
         if ($Arg2) { $body['description'] = Resolve-Payload $Arg2 }
+        if ($Template) { $body['template'] = $Template.Trim() }
         $result = Invoke-Taskitty -Method Post -Path "/v1/boards/create" -Body $body
         Write-Output "Created board id=$($result.id)"
+        if ($Template -and $Template.Trim() -ne "empty") {
+            # An older API ignores the template and makes an empty board: say so instead of pretending.
+            if ($null -eq $result.lists) {
+                Write-Error "Board id=$($result.id) was created EMPTY: the running Taskitty API does not support board templates yet. Update and restart Taskitty, then delete board $($result.id) and run this again."
+                exit 1
+            }
+            foreach ($l in $result.lists) { Write-Output "  List: $($l.id)  $($l.name)" }
+            foreach ($t in $result.tags) { Write-Output "  Tag: $($t.id)  $($t.name)" }
+            $w = $result.workflow
+            Write-Output "  Workflow routing: done -> list $($w.done_list_id), doing -> list $($w.doing_list_id), on hold -> list $($w.on_hold_list_id)"
+        }
     }
 
     "create-list" {
