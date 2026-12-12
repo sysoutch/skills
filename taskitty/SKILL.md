@@ -113,7 +113,7 @@ ask which registered project should be targeted before any workspace-scoped
 MCP call. A CLI fallback may auto-select a config from its current directory,
 but still pass `--workspace` explicitly whenever practical.
 
-Inspect the board and affected task before changing it. Keep title, description, tags, members, start date, and due date current. Add progress as comments. A comment posted twice or on the wrong task comes off with `taskitty_delete_comment` (CLI `delete_comment <comment_id>`): take the id from `taskitty_get_task`, check it is the one you mean, and delete someone else's comment only when the user asks. Before marking work done, save a structured reflection with accurate findings; non-empty reflection todos create follow-up tasks and leave a reference to the initial task with #tk:task:<id>. Re-read the board after a workflow state change because routing may move the task. Never guess or assume the id of a newly created board, list, task, tag, member, or comment — other items may have been added in the meantime; use only the `id=` value returned by the creation command, or re-list and match by name to find it. The same command response also carries the server-stamped `added_datetime` (and `edited_datetime`/`last_activity_datetime`) for the new task — report that creation datetime from the response instead of re-reading the task or guessing from the local clock. Likewise, marking a task done returns the server-stamped `done_datetime` in the same response — report the completion datetime from it rather than re-reading the task.
+Inspect the board and affected task before changing it. Keep title, description, tags, members, milestones, start date, and due date current. Add progress as comments. A comment posted twice or on the wrong task comes off with `taskitty_delete_comment` (CLI `delete_comment <comment_id>`): take the id from `taskitty_get_task`, check it is the one you mean, and delete someone else's comment only when the user asks. Before marking work done, save a structured reflection with accurate findings; non-empty reflection todos create follow-up tasks and leave a reference to the initial task with #tk:task:<id>. Re-read the board after a workflow state change because routing may move the task. Never guess or assume the id of a newly created board, list, task, tag, member, or comment — other items may have been added in the meantime; use only the `id=` value returned by the creation command, or re-list and match by name to find it. The same command response also carries the server-stamped `added_datetime` (and `edited_datetime`/`last_activity_datetime`) for the new task — report that creation datetime from the response instead of re-reading the task or guessing from the local clock. Likewise, marking a task done returns the server-stamped `done_datetime` in the same response — report the completion datetime from it rather than re-reading the task.
 
 ## Work in other project directories
 
@@ -133,6 +133,19 @@ Sound FX, Camera, Player, Networking, Level Design...), plus a size tag when it 
 `taskitty_create_task`; those responses say when a task still has fewer than two. Add a missing one with
 `taskitty_set_task_tag`. Ideas and nice-to-haves also get an Idea tag where the board has one (create it with the
 CLI `create-tag` if it doesn't). Never leave a task untagged.
+
+## Milestones (required when the work belongs to one)
+
+Milestones are the workspace's delivery phases (Milestones view in the app). Every task that belongs to a
+milestone is linked to it. List them with `taskitty_list_milestones` and pass the ids as `milestoneIds` to
+`taskitty_start_work`, `taskitty_capture` and `taskitty_create_task`; link or unlink later with
+`taskitty_set_task_milestone`. **When you work on a task that has no milestone yet and needs one, specify it**:
+`taskitty_get_task` shows `milestones: none`, and those responses say when a new task was left without one. Add a
+missing milestone with `taskitty_create_milestone` (it reuses or creates the category by name) instead of
+leaving the task unlinked. A milestone is marked done on its own once every linked task is done; it reopens when
+an open task is linked to it or one of its tasks is reopened. `taskitty_set_milestone_done` sets it by hand.
+CLI: `milestones`, `create-milestone-category`, `create-milestone`, `milestone-task`, `unmilestone-task`,
+`milestone-done`.
 
 ## Task lifecycle (required)
 

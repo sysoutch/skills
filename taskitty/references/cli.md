@@ -103,6 +103,21 @@ create-tag <board_id> "name" [#rrggbb]
 tag-task <task_id> <tag_id>
 untag-task <task_id> <tag_id>
 
+## Milestones
+
+Workspace-wide delivery milestones. A milestone is done automatically once every task
+linked to it is done, and reopens when an open task is linked or a linked task is reopened.
+`task <task_id>` prints `milestones: none` for a task without one: link it when it belongs to a milestone.
+
+milestones
+create-milestone-category "name"
+create-milestone <category_id> "name" [--due <ISO date>] [--description "text"]
+milestone-task <task_id> <milestone_id>
+unmilestone-task <task_id> <milestone_id>
+milestone-done <milestone_id> [true|false]
+
+PowerShell: same actions; `create-milestone <category_id> "name" ["<ISO due date>"]`.
+
 ## Members
 
 members

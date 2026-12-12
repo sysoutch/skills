@@ -26,6 +26,9 @@
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 tag-task <task_id> <tag_id> | untag-task <task_id> <tag_id>
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 members | create-member "name" [description]
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 member-task <task_id> <member_id> | unassign-member <task_id> <member_id>
+#   .\.agents\skills\taskitty\scripts\taskitty.ps1 milestones | create-milestone-category "name" | create-milestone <category_id> "name" ["<ISO due date>"]
+#   .\.agents\skills\taskitty\scripts\taskitty.ps1 milestone-task <task_id> <milestone_id> | unmilestone-task <task_id> <milestone_id> | milestone-done <milestone_id> [true|false]
+#       (a milestone is marked done automatically once every task linked to it is done)
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 board-member <board_id> <member_id> | unassign-board-member <board_id> <member_id>
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 project-config [directory] -Replace -AuthorId N -AuthorName "name"
 #   .\.agents\skills\taskitty\scripts\taskitty.ps1 workspace-groups | create-workspace "name" [-GroupId N | -GroupAlias X] | create-group "name" [-ParentId N | -ParentAlias X]
@@ -892,6 +895,8 @@ switch ($Action) {
             $memberNames = @($t.members | ForEach-Object { [string]$_.name }) -join ', '
             if ($memberNames) { Write-Output "  members: $memberNames" }
         }
+        $milestoneNames = (@($t.milestones) | Where-Object { $_ } | ForEach-Object { "$($_.id) $($_.name)$(if ($_.done) { ' (done)' })" }) -join ', '
+        if ($milestoneNames) { Write-Output "  milestones: $milestoneNames" } else { Write-Output "  milestones: none (link one with milestone-task if the task belongs to a milestone)" }
         if ($t.comments) {
             foreach ($c in @($t.comments)) {
                 $msg = ([string]$c.message).Trim() -replace "[\r\n]+", " "
@@ -1061,6 +1066,53 @@ switch ($Action) {
         }
         Invoke-Taskitty -Method Delete -Path "/v1/tasks/$Arg1/members/$Arg2" -Body @{} | Out-Null
         Write-Output "Unassigned member $Arg2 from task $Arg1"
+    }
+
+    "milestones" {
+        $result = Invoke-Taskitty -Method Post -Path "/v1/milestones" -Body @{}
+        $cats = @($result | Where-Object { $_ })
+        if ($cats.Count -eq 0) { Write-Output 'No milestones yet: create-milestone-category "name", then create-milestone <category_id> "name"' }
+        foreach ($c in $cats) {
+            Write-Output "Category: $($c.id)  $($c.name)"
+            foreach ($m in @($c.milestones)) {
+                if ($null -eq $m) { continue }
+                $mark = if ($m.done) { 'x' } else { ' ' }
+                $dueText = if (-not ($m.has_due_date -and $m.due_datetime)) { '' } elseif ($m.due_datetime -is [datetime]) { "  due $($m.due_datetime.ToUniversalTime().ToString('yyyy-MM-dd'))" } else { "  due $(([string]$m.due_datetime).Substring(0, 10))" }
+                Write-Output "  $($m.id)  [$mark] $($m.name)  $([int]$m.done_task_count)/$([int]$m.task_count) tasks done$dueText"
+            }
+        }
+    }
+
+    "create-milestone-category" {
+        if (-not $Arg1) { Write-Error 'Usage: taskitty create-milestone-category "name"'; exit 1 }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/milestone-categories" -Body @{ name = Resolve-Payload $Arg1 }
+        Write-Output "Created milestone category id=$($result.id)"
+    }
+
+    "create-milestone" {
+        if (-not $Arg1 -or -not $Arg2) { Write-Error 'Usage: taskitty create-milestone <category_id> "name" ["<ISO due date>"]'; exit 1 }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/milestones/create" -Body @{ category_id = [int]$Arg1; name = Resolve-Payload $Arg2 }
+        if ($Arg3) { Invoke-Taskitty -Method Patch -Path "/v1/milestones/$($result.id)" -Body @{ due_datetime = $Arg3 } | Out-Null }
+        Write-Output "Created milestone id=$($result.id) in category $Arg1"
+    }
+
+    "milestone-done" {
+        if (-not $Arg1) { Write-Error 'Usage: taskitty milestone-done <milestone_id> [true|false]'; exit 1 }
+        $markDone = -not ($Arg2 -match '^(false|0|no|off)$')
+        $result = Invoke-Taskitty -Method Patch -Path "/v1/milestones/$Arg1" -Body @{ done = $markDone }
+        Write-Output "Milestone $($result.id) $(if ($result.done) { 'done' } else { 'open' })"
+    }
+
+    "milestone-task" {
+        if (-not $Arg1 -or -not $Arg2) { Write-Error 'Usage: taskitty milestone-task <task_id> <milestone_id>'; exit 1 }
+        Invoke-Taskitty -Method Post -Path "/v1/tasks/$Arg1/milestones" -Body @{ milestone_id = [int]$Arg2 } | Out-Null
+        Write-Output "Linked task $Arg1 to milestone $Arg2"
+    }
+
+    "unmilestone-task" {
+        if (-not $Arg1 -or -not $Arg2) { Write-Error 'Usage: taskitty unmilestone-task <task_id> <milestone_id>'; exit 1 }
+        Invoke-Taskitty -Method Delete -Path "/v1/tasks/$Arg1/milestones/$Arg2" -Body @{} | Out-Null
+        Write-Output "Removed milestone $Arg2 from task $Arg1"
     }
 
     "board-member" {

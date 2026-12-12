@@ -1272,6 +1272,8 @@ async function cmdTask(args) {
   if (tagNames) console.log(`  tags: ${tagNames}`);
   const memberNames = (t.members || []).map((x) => x.name).join(', ');
   if (memberNames) console.log(`  members: ${memberNames}`);
+  const milestoneNames = (t.milestones || []).map((x) => `${x.id} ${x.name}${x.done ? ' (done)' : ''}`).join(', ');
+  console.log(`  milestones: ${milestoneNames || 'none (link one with milestone-task if the task belongs to a milestone)'}`);
   // Connections (task links and #tk:task mentions), so a task read shows its blockers too.
   // Older API builds without the routes simply print nothing here.
   try {
@@ -1362,6 +1364,40 @@ async function cmdMoveList(args) { if (!args[0] || !args[1]) fail('Usage: taskit
 async function cmdMoveBoard(args) { if (!args[0]) fail('Usage: taskitty move-board <board_id> --target-workspace <path>'); if (!cliTargetWorkspace) fail('move-board requires --target-workspace <path> (cross-workspace only; same-workspace board moves are not supported by the API)'); const r = await api('POST', `/v1/boards/${args[0]}/move`, { target_workspace: cliTargetWorkspace }); console.log(`Moved board ${r.id} to workspace ${cliTargetWorkspace}`); }
 async function cmdTagTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty tag-task <task_id> <tag_id>'); await api('POST', `/v1/tasks/${args[0]}/tags`, {tag_id:Number(args[1])}); console.log(`Tagged task ${args[0]} with tag ${args[1]}`); }
 async function cmdUntagTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty untag-task <task_id> <tag_id>'); await api('DELETE', `/v1/tasks/${args[0]}/tags/${args[1]}`, {}); console.log(`Removed tag ${args[1]} from task ${args[0]}`); }
+// --- Milestones ------------------------------------------------------------------
+// Delivery milestones are workspace-wide. A milestone is done once every task linked
+// to it is done (the API keeps that in step); milestone-done sets it by hand.
+async function cmdMilestones() {
+  const cats = await api('POST', '/v1/milestones', {});
+  if (!cats.length) { console.log('No milestones yet: create-milestone-category "name", then create-milestone <category_id> "name"'); return; }
+  for (const c of cats) {
+    console.log(`Category: ${c.id}  ${c.name}`);
+    for (const m of c.milestones || []) {
+      const due = m.has_due_date && m.due_datetime ? `  due ${m.due_datetime.slice(0, 10)}` : '';
+      console.log(`  ${m.id}  [${m.done ? 'x' : ' '}] ${m.name}  ${m.done_task_count || 0}/${m.task_count || 0} tasks done${due}`);
+    }
+  }
+}
+async function cmdCreateMilestoneCategory(args) { if (!args[0]) fail('Usage: taskitty create-milestone-category "name"'); const r = await api('POST', '/v1/milestone-categories', { name: payloadArg(args[0]) }); console.log(`Created milestone category id=${r.id}`); }
+async function cmdCreateMilestone(args) {
+  if (!args[0] || !args[1]) fail('Usage: taskitty create-milestone <category_id> "name" [--due <ISO date>] [--description "text"]');
+  const r = await api('POST', '/v1/milestones/create', { category_id: Number(args[0]), name: payloadArg(args[1]) });
+  const edit = {};
+  for (let i = 2; i < args.length; i++) {
+    if (args[i] === '--due' && args[i + 1] !== undefined) edit.due_datetime = args[++i];
+    else if (args[i] === '--description' && args[i + 1] !== undefined) edit.description = payloadArg(args[++i]);
+  }
+  if (Object.keys(edit).length) await api('PATCH', `/v1/milestones/${r.id}`, edit);
+  console.log(`Created milestone id=${r.id} in category ${args[0]}`);
+}
+async function cmdMilestoneDone(args) {
+  if (!args[0]) fail('Usage: taskitty milestone-done <milestone_id> [true|false]');
+  const done = args[1] === undefined ? true : !/^(false|0|no|off)$/i.test(args[1]);
+  const r = await api('PATCH', `/v1/milestones/${args[0]}`, { done });
+  console.log(`Milestone ${r.id} ${r.done ? 'done' : 'open'}`);
+}
+async function cmdMilestoneTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty milestone-task <task_id> <milestone_id>'); await api('POST', `/v1/tasks/${args[0]}/milestones`, { milestone_id: Number(args[1]) }); console.log(`Linked task ${args[0]} to milestone ${args[1]}`); }
+async function cmdUnmilestoneTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty unmilestone-task <task_id> <milestone_id>'); await api('DELETE', `/v1/tasks/${args[0]}/milestones/${args[1]}`, {}); console.log(`Removed milestone ${args[1]} from task ${args[0]}`); }
 async function cmdMembers() { for (const m of await api('POST', '/v1/members', {})) console.log(`${m.id}  ${m.name}${m.description ? ` - ${m.description}` : ''}`); }
 async function cmdCreateMember(args) { const name = args[0]; if (!name) fail('Usage: taskitty create-member "name" [description]'); const r = await api('POST', '/v1/members/create', { name: payloadArg(name), description: args[1] ? payloadArg(args[1]) : undefined }); console.log(`Created member id=${r.id}`); }
 async function cmdMemberTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty member-task <task_id> <member_id>'); await api('POST', `/v1/tasks/${args[0]}/members`, { member_id: Number(args[1]) }); console.log(`Assigned member ${args[1]} to task ${args[0]}`); }
@@ -1418,6 +1454,12 @@ switch (action) {
   case 'tag-task': run(() => cmdTagTask(rest)); break;
   case 'untag-task': run(() => cmdUntagTask(rest)); break;
   case 'members': run(cmdMembers); break;
+  case 'milestones': run(cmdMilestones); break;
+  case 'create-milestone-category': run(() => cmdCreateMilestoneCategory(rest)); break;
+  case 'create-milestone': run(() => cmdCreateMilestone(rest)); break;
+  case 'milestone-done': run(() => cmdMilestoneDone(rest)); break;
+  case 'milestone-task': run(() => cmdMilestoneTask(rest)); break;
+  case 'unmilestone-task': run(() => cmdUnmilestoneTask(rest)); break;
   case 'create-member': run(() => cmdCreateMember(rest)); break;
   case 'member-task': run(() => cmdMemberTask(rest)); break;
   case 'unassign-member': run(() => cmdUnassignMember(rest)); break;
@@ -1443,6 +1485,9 @@ switch (action) {
     console.log('Project   : project-config [directory] [--replace] [--author-id N --author-name "name"] writes taskitty.json via the API');
     console.log('            board <board_id> | tags <board_id> | create-tag "<board_id>" "name" [color]');
     console.log('            tag-task <task_id> <tag_id> | untag-task <task_id> <tag_id>');
+    console.log('Milestones: milestones | create-milestone-category "name" | create-milestone <category_id> "name" [--due <ISO>] [--description "text"]');
+    console.log('            milestone-task <task_id> <milestone_id> | unmilestone-task <task_id> <milestone_id> | milestone-done <milestone_id> [true|false]');
+    console.log('            (a milestone is marked done automatically once every linked task is done)');
     console.log('Members   : members | create-member "name" [description] | member-task <task_id> <member_id>');
     console.log('            unassign-member <task_id> <member_id>');
     console.log('Board mem : board-member <board_id> <member_id> | unassign-board-member <board_id> <member_id>');
