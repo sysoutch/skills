@@ -58,7 +58,7 @@ function handle(input) {
 
   if (event === "UserPromptSubmit") {
     const workspace = JSON.parse(readFileSync(path.join(root, "taskitty.json"), "utf8")).databasePath;
-    context(event, `This project tracks work in Taskitty (workspace ${workspace}). If this request changes files, call taskitty_start_work before the first edit and taskitty_finish_work when it is verified. A new request that arrives mid-task gets taskitty_capture right away. If those tools are deferred, load them with ${LOAD_TOOLS}.`);
+    context(event, `This project tracks work in Taskitty (workspace ${workspace}). If this request changes files, call taskitty_start_work before the first edit and taskitty_finish_work when it is verified. A new request that arrives mid-task gets taskitty_capture right away. Housekeeping prompts (merge, push, commit or deploy work already tracked, rerun tests, questions) get no task, capture or comment of their own. If those tools are deferred, load them with ${LOAD_TOOLS}.`);
     return;
   }
 

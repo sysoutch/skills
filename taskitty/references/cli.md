@@ -193,6 +193,55 @@ item is a `document` node with `taskitty_kind`; relations are `references`, `blo
 `follow_up_of`, `tagged`, `in_milestone`, `assigned_to` and `on_board`. Done tasks are left out unless
 `--include-done`; `--linked-only` keeps only tasks with a reference or link. PowerShell: `links`, `link`, `unlink`, and `graph-export [-Out file]` (no filters).
 
+## Mind map and Flow Chart
+
+```text
+mindmap [--json]                                  outline "- #id title (x, y)" (x/y = node centre), or raw rows
+mindmap-add --file tree.json [--parent <id>]      a whole tree: {"thoughts":[{title, body?, x?, y?, children?:[...]}]}
+mindmap-add --title "text" [--body "notes"] [--x N --y N] [--parent <id>]
+mindmap-update <id> [--title "t"] [--body "n" | --clear-body] [--parent <id> | --topic] [--x N --y N]
+mindmap-remove <id> [--recursive]                 children move up a level unless --recursive
+mindmap-tidy [--root <id>]                        the view's Tidy layout, for the map or one topic's tree
+flowchart [--json]                                {title, nodes, edges, groups}, the shape flowchart-save takes
+flowchart-save --file doc.json                    replaces the flow chart (validated; nothing stored on error)
+```
+
+Thoughts without `x`/`y` are laid out like the Mind map's Tidy button: the first topic at (400, 300), branches balanced
+left and right, a further topic below the map, new children below their parent's existing branches on its side. The
+thoughts below them on that side move down to make room, and a topic tree that was tidy is tidied again, so a map built
+over several calls stays neat; a hand-arranged one only makes room. One call adds up to 500 thoughts in one transaction.
+
+A flow chart document (`flowchart-save`):
+
+```json
+{
+  "title": "Unlocks",
+  "nodes": [
+    { "id": 1, "title": "Play a match", "kind": "Interface" },
+    { "id": 2, "title": "Level 5", "subtitle": "Pistol", "kind": "Worker", "details": "Unlocked at 5,000 XP" }
+  ],
+  "edges": [ { "from": 1, "to": 2, "label": "XP", "route": "curve" } ],
+  "groups": [ { "title": "PROGRESSION", "nodeIds": [1, 2] } ]
+}
+```
+
+- **nodes**: 210x108 cards. `id` (positive, unique) and `title` are required. `kind` Service, Database, Queue, Worker,
+  Interface, Cloud or Note brings the view's icon and accent (other text keeps the Service look); `icon`, `color`
+  (`#rrggbb`), `subtitle` and `details` are optional. `x`/`y` is the card's top-left corner; leave both out for the auto
+  layout: columns by the longest chain of incoming edges (300 px apart), rows 150 px apart (223 px when groups frame
+  nodes, so frames never cut into another row), below any placed nodes.
+- **edges**: `from`/`to` are node ids (right edge of one card to the left edge of the other); `label` optional; `route`
+  `curve` (default) or `orthogonal`; `id` optional.
+- **groups**: a labelled frame, `nodeIds` (fitted around those nodes) or an explicit `x`, `y`, `w`, `h`; `color`
+  defaults to `#8c78ff`.
+- Unknown fields, duplicate ids, edges to missing nodes, bad colors or half positions are refused with the field
+  (`document: edges[0].to 9 is not a node id`). The stored payload always has every field the view needs.
+
+API: `POST /v1/mindmap`, `POST /v1/mindmap/thoughts`, `PATCH|DELETE /v1/mindmap/thoughts/{id}`, `POST /v1/mindmap/tidy`,
+`POST /v1/flowchart`, `POST /v1/flowchart/save` (all take `workspace`). MCP: `taskitty_mindmap_list`,
+`taskitty_mindmap_add`, `taskitty_mindmap_update`, `taskitty_mindmap_remove`, `taskitty_mindmap_tidy`,
+`taskitty_flowchart_get`, `taskitty_flowchart_save`.
+
 ## Markdown export
 
 export-markdown <board_id> [--scope board|list|task] [--format lists|single] [--list-id N] [--task-id N] [--max-age-days N] [--limit N] [--clean] [--out file.md|dir/]

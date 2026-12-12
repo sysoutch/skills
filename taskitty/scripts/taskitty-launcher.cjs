@@ -1405,6 +1405,161 @@ async function cmdUnassignMember(args) { if (!args[0] || !args[1]) fail('Usage: 
 async function cmdBoardMember(args) { if (!args[0] || !args[1]) fail('Usage: taskitty board-member <board_id> <member_id>'); await api('POST', `/v1/boards/${args[0]}/members`, { member_id: Number(args[1]) }); console.log(`Assigned member ${args[1]} to board ${args[0]}`); }
 async function cmdUnassignBoardMember(args) { if (!args[0] || !args[1]) fail('Usage: taskitty unassign-board-member <board_id> <member_id>'); await api('DELETE', `/v1/boards/${args[0]}/members/${args[1]}`, {}); console.log(`Unassigned member ${args[1]} from board ${args[0]}`); }
 
+// --- Mind map and Flow chart ---------------------------------------------------
+// The workspace's two free-form canvases (desktop Mind map and Flow chart views).
+// Trees and documents travel as JSON files (--file), the same way agent-context-update
+// does, so large payloads never hit the Windows command-line limit or shell quoting.
+const MINDMAP_ADD_USAGE = 'Usage: taskitty mindmap-add (--file <json> | --title "text" [--body "notes"] [--x N --y N]) [--parent <thought_id>]\n' +
+  '            --file holds {"thoughts":[{title, body?, x?, y?, children?:[...]}]}, an array of those, or one thought;\n' +
+  '            thoughts without x/y get the tidy tree layout';
+const MINDMAP_UPDATE_USAGE = 'Usage: taskitty mindmap-update <thought_id> [--title "text"] [--body "notes" | --clear-body] [--parent <id> | --topic] [--x N --y N]';
+const FLOWCHART_SAVE_USAGE = 'Usage: taskitty flowchart-save --file <json>\n' +
+  '            the file holds {"title":"...","nodes":[...],"edges":[...],"groups":[...]} (or {"title","document":{nodes,edges,groups}})';
+
+function readJsonFile(file, usage) {
+  if (!file) fail(usage);
+  try { return JSON.parse(fs.readFileSync(path.resolve(process.cwd(), file), 'utf8')); } catch (e) { fail(`could not read JSON from ${file}: ${e.message}`); }
+}
+
+function numberFlag(value, flag) {
+  const n = Number(value);
+  if (value === undefined || !Number.isFinite(n)) fail(`${flag} needs a number`);
+  return n;
+}
+
+function idFlag(value, flag) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) fail(`${flag} needs a positive whole number`);
+  return n;
+}
+
+// Prints thoughts as an indented outline: "#id title (x, y)", notes on the lines below.
+function printThoughtOutline(thoughts) {
+  const ids = new Set(thoughts.map((t) => t.id));
+  const kids = new Map();
+  for (const t of thoughts) {
+    const parent = t.parent_id != null && ids.has(t.parent_id) ? t.parent_id : null;
+    if (!kids.has(parent)) kids.set(parent, []);
+    kids.get(parent).push(t);
+  }
+  const seen = new Set();
+  const walk = (parent, depth) => {
+    for (const t of (kids.get(parent) || []).sort((a, b) => a.y - b.y || a.id - b.id)) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      const indent = '  '.repeat(depth);
+      console.log(`${indent}- #${t.id} ${t.title || '(untitled)'} (${Math.round(t.x)}, ${Math.round(t.y)})`);
+      if (t.body) for (const line of String(t.body).split(/\r?\n/)) console.log(`${indent}    > ${line}`);
+      walk(t.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+}
+
+async function cmdMindmap(args) {
+  const thoughts = await api('POST', '/v1/mindmap', {});
+  if (args.includes('--json')) { console.log(JSON.stringify(thoughts, null, 2)); return; }
+  console.log(`Mind map: ${thoughts.length} thought(s). Lines read "#id title (x, y)"; x/y is the node's centre.`);
+  printThoughtOutline(thoughts);
+}
+
+async function cmdMindmapAdd(args) {
+  let file = null, title = null, body, x, y, parent;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--file') file = args[++i];
+    else if (args[i] === '--title') title = args[++i];
+    else if (args[i] === '--body') body = args[++i];
+    else if (args[i] === '--x') x = numberFlag(args[++i], '--x');
+    else if (args[i] === '--y') y = numberFlag(args[++i], '--y');
+    else if (args[i] === '--parent') parent = idFlag(args[++i], '--parent');
+    else fail(MINDMAP_ADD_USAGE);
+  }
+  if ((file === null) === (title === null)) fail(MINDMAP_ADD_USAGE);
+  let thoughts;
+  if (file !== null) {
+    const doc = readJsonFile(file, MINDMAP_ADD_USAGE);
+    thoughts = Array.isArray(doc) ? doc : Array.isArray(doc && doc.thoughts) ? doc.thoughts : [doc];
+    const fileParent = doc && !Array.isArray(doc) ? (doc.parentId ?? doc.parent_id) : undefined;
+    if (parent === undefined && Number.isInteger(fileParent)) parent = fileParent;
+  } else {
+    const one = { title: payloadArg(title) };
+    if (body !== undefined) one.body = payloadArg(body);
+    if (x !== undefined) one.x = x;
+    if (y !== undefined) one.y = y;
+    thoughts = [one];
+  }
+  const r = await api('POST', '/v1/mindmap/thoughts', parent === undefined ? { thoughts } : { thoughts, parent_id: parent });
+  console.log(`Added ${r.count} thought(s)${parent === undefined ? '' : ` under #${parent}`}:`);
+  const byId = new Map((r.thoughts || []).map((t) => [t.id, t]));
+  const walk = (nodes, depth) => nodes.forEach((n) => {
+    const t = byId.get(n.id) || {};
+    console.log(`${'  '.repeat(depth)}- #${n.id} ${n.title} (${Math.round(t.x ?? 0)}, ${Math.round(t.y ?? 0)})`);
+    walk(n.children || [], depth + 1);
+  });
+  walk(r.tree || [], 0);
+}
+
+async function cmdMindmapUpdate(args) {
+  const id = idFlag(args[0], '<thought_id>');
+  const body = {};
+  const next = (i) => { if (args[i] === undefined) fail(MINDMAP_UPDATE_USAGE); return args[i]; };
+  for (let i = 1; i < args.length; i++) {
+    if (args[i] === '--title') body.title = payloadArg(next(++i));
+    else if (args[i] === '--body') body.body = payloadArg(next(++i));
+    else if (args[i] === '--clear-body') body.body = null;
+    else if (args[i] === '--parent') body.parent_id = idFlag(args[++i], '--parent');
+    else if (args[i] === '--topic') body.parent_id = null;
+    else if (args[i] === '--x') body.x = numberFlag(args[++i], '--x');
+    else if (args[i] === '--y') body.y = numberFlag(args[++i], '--y');
+    else fail(MINDMAP_UPDATE_USAGE);
+  }
+  if (!Object.keys(body).length) fail(MINDMAP_UPDATE_USAGE);
+  const t = await api('PATCH', `/v1/mindmap/thoughts/${id}`, body);
+  console.log(`Updated thought #${t.id} ${t.title} parent=${t.parent_id ?? 'none (topic)'} (${Math.round(t.x)}, ${Math.round(t.y)})`);
+}
+
+async function cmdMindmapRemove(args) {
+  const id = idFlag(args[0], '<thought_id>');
+  const extra = args.slice(1);
+  if (extra.some((a) => a !== '--recursive')) fail('Usage: taskitty mindmap-remove <thought_id> [--recursive]');
+  const r = await api('DELETE', `/v1/mindmap/thoughts/${id}`, { recursive: extra.includes('--recursive') });
+  const moved = r.movedUp.length ? `; moved up a level: ${r.movedUp.map((n) => `#${n}`).join(', ')}` : '';
+  console.log(`Removed thought(s) ${r.removed.map((n) => `#${n}`).join(', ')}${moved}`);
+}
+
+async function cmdMindmapTidy(args) {
+  let root;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--root') root = idFlag(args[++i], '--root');
+    else fail('Usage: taskitty mindmap-tidy [--root <thought_id>]');
+  }
+  const r = await api('POST', '/v1/mindmap/tidy', root === undefined ? {} : { root_id: root });
+  console.log(`Tidied the mind map${root === undefined ? '' : ` tree of #${root}`}: ${r.moved} thought(s) moved.`);
+}
+
+async function cmdFlowchart(args) {
+  const r = await api('POST', '/v1/flowchart', {});
+  const doc = r.document || {};
+  if (args.includes('--json')) { console.log(JSON.stringify(typeof doc === 'string' ? { title: r.title, raw: doc } : { title: r.title, ...doc }, null, 2)); return; }
+  if (!r.exists) { console.log('Flow chart: none saved yet (the view shows its demo document until one is saved).'); return; }
+  if (typeof doc === 'string') { console.log(`Flow chart "${r.title}": the stored document is not valid JSON:\n${doc}`); return; }
+  console.log(`Flow chart "${r.title}": ${(doc.nodes || []).length} node(s), ${(doc.edges || []).length} edge(s), ${(doc.groups || []).length} group(s).`);
+  console.log(JSON.stringify({ title: r.title, ...doc }, null, 2));
+}
+
+async function cmdFlowchartSave(args) {
+  let file = null;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--file') file = args[++i];
+    else fail(FLOWCHART_SAVE_USAGE);
+  }
+  const doc = readJsonFile(file, FLOWCHART_SAVE_USAGE);
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) fail(FLOWCHART_SAVE_USAGE);
+  const { title, document, ...parts } = doc;
+  const r = await api('POST', '/v1/flowchart/save', { title, document: document ?? parts });
+  console.log(`Saved flow chart "${r.title}": ${r.nodes} node(s), ${r.edges} edge(s), ${r.groups} group(s); ${r.autoPlaced} node(s) auto-placed.`);
+}
+
 const action = process.argv[2] || 'status';
 const { args: rest, workspace, targetWorkspace } = extractWorkspaceFlag(process.argv.slice(3));
 cliWorkspace = workspace;
@@ -1478,6 +1633,13 @@ switch (action) {
   case 'agent-context-update': run(() => cmdAgentContextUpdate(rest)); break;
   case 'activity': run(() => cmdActivity(rest)); break;
   case 'delete-markdown': run(() => cmdDeleteMarkdown(rest)); break;
+  case 'mindmap': run(() => cmdMindmap(rest)); break;
+  case 'mindmap-add': run(() => cmdMindmapAdd(rest)); break;
+  case 'mindmap-update': run(() => cmdMindmapUpdate(rest)); break;
+  case 'mindmap-remove': run(() => cmdMindmapRemove(rest)); break;
+  case 'mindmap-tidy': run(() => cmdMindmapTidy(rest)); break;
+  case 'flowchart': run(() => cmdFlowchart(rest)); break;
+  case 'flowchart-save': run(() => cmdFlowchartSave(rest)); break;
   default:
     console.log(`Taskitty API CLI - endpoint ${API_URL} (override with TASKITTY_API_URL)`);
     console.log('Lifecycle : configure <taskitty-api path> | configure-url <http://host:port> | which | start | stop | status | health | token');
@@ -1508,6 +1670,9 @@ switch (action) {
     console.log('Graph     : graph-export [--boards id,id] [--tags id,id] [--from D] [--to D] [--include-done] [--linked-only] [--format graphify|taskitty] [--out graphify-out/graph.json]');
     console.log('Activity  : activity [--days N | --from YYYY-MM-DD [--to YYYY-MM-DD]] [--boards id,id] [--upcoming-days N]');
     console.log('            calendar view by local day: done, worked on, added, starts/due, then upcoming and overdue');
+    console.log('Mind map  : mindmap [--json] | mindmap-add (--file tree.json | --title "t" [--body "n"] [--x N --y N]) [--parent <id>]');
+    console.log('            mindmap-update <id> [--title] [--body|--clear-body] [--parent <id>|--topic] [--x N --y N] | mindmap-remove <id> [--recursive] | mindmap-tidy [--root <id>]');
+    console.log('Flow chart: flowchart [--json] | flowchart-save --file doc.json  ({title, nodes, edges, groups}; validated, defaults filled, unplaced nodes laid out)');
     console.log('Context   : agent-context prints SOUL.md, USER.md and the workspace project prompt (read it first)');
     console.log('            agent-context-update <user|soul|project> (--file <path> | --text <text>) [--append] rewrites one, or adds a note');
     console.log('Releases  : version [X.Y.Z[.yyyymmddHHMMss]] shows or sets the workspace version | release [--version X.Y.Z[.stamp]] [--board id] [--tasks id,id] [--date ISO] [--dry-run]');

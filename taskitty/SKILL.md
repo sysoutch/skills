@@ -55,6 +55,7 @@ In any project with a `taskitty.json`, every request that changes files gets a t
 0. **Before creating any task, look for it first.** Call `taskitty_find_tasks` with a few keywords of the request. It searches every list of the board (Doing, the priority lists, Under Review, Ideas, On Hold, Done, Cancelled). If a match is the same work, use that task: `taskitty_start_work` with its `taskId`, or a comment on it; if it's done but came back, reopen it or link the new task to it (`follow_up`). Create a new task only when nothing on the board covers it. This goes for `taskitty_start_work` with a title, `taskitty_capture` and `taskitty_create_task` alike, so the board never holds the same work twice.
 1. **Before the first edit:** `taskitty_start_work` (the task found in step 0, or a new one).
 2. **A new request arrives mid-task:** `taskitty_capture`, straight away (after the same quick look).
+   Housekeeping prompts are not requests for the board. Examples: merging, pushing, committing or deploying work that is already tracked ("merge X when done", "deploy when done", "push and deploy"), rerunning tests, and questions. They get no task, no capture and no comment repeating the instruction. Just do them. The result goes on the board only as part of the tracked work it ships (for example "deployed to dev in abc123" in that task's finish comment).
 3. **When it's verified:** `taskitty_finish_work`, saying what was tested and what wasn't. Never log work in a batch afterwards. A real human decision goes to **Under Review** instead.
 4. **At the end of the session:** only tasks someone is really working on stay in **Doing**. Every task you leave there that you can't finish and that needs no human decision goes back to the backlog: its priority list (High/Normal/Low Priority) or the board's Backlog list (`taskitty_move_task`, then `taskitty_set_task_state` `not_doing`), with a comment saying where it stands. That way nothing gets forgotten in Doing.
 
@@ -181,6 +182,28 @@ removes one. `taskitty_export_graph` writes the workspace graph as a Graphify-co
 project's `graphify-out/` folder (done tasks left out unless `includeDone`; `linkedOnly` keeps only connected tasks)
 when you need to plan across many tasks. CLI: `task <id>` (shows links), `links <task_id>`, `link <from> <to> <kind>`,
 `unlink <link_id>`, `graph-export [--out file]`.
+
+## Mind map and Flow Chart
+
+Every workspace has a **Mind map** and one **Flow Chart** (the desktop views of the same names). Use them when the user
+asks for a map or diagram of a project (what unlocks when, how parts connect), not for task tracking.
+
+- **Read first:** `taskitty_mindmap_list` (outline `- #id title (x, y)`, or `format: json`) and `taskitty_flowchart_get`
+  (`{title, nodes, edges, groups}`).
+- **Mind map:** `taskitty_mindmap_add` adds a whole tree in one call (one thought with `children`, or `thoughts: [...]`;
+  `parentId` attaches it under an existing thought). Leave `x`/`y` out: new thoughts get the view's tidy tree layout,
+  thoughts below them move down to make room, and a tidy tree stays tidy. It returns every new id in the same tree
+  shape; use those ids, never guess.
+  `taskitty_mindmap_update` edits title/body/parent/position, `taskitty_mindmap_remove` removes one (children move
+  up; `recursive` drops the branch) and `taskitty_mindmap_tidy` re-arranges the map like the Tidy button.
+- **Flow Chart:** `taskitty_flowchart_save` replaces the whole document, so read it first and send it back changed.
+  Nodes are cards `{id, title, subtitle?, details?, kind?, icon?, color?, x?, y?}` (your own unique ids), edges
+  `{from, to, label?, route?}` run left to right, groups `{title, nodeIds}` frame nodes. Leave positions out for an
+  automatic left-to-right layout. Bad documents are refused with the exact field; nothing is stored then.
+- The views load on open: an open Mind map or Flow chart view shows the change after switching away and back.
+
+CLI: `mindmap [--json]`, `mindmap-add (--file tree.json | --title "t") [--parent id]`, `mindmap-update <id> ...`,
+`mindmap-remove <id> [--recursive]`, `mindmap-tidy [--root id]`, `flowchart [--json]`, `flowchart-save --file doc.json`.
 
 ## Releases and versions
 
